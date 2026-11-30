@@ -1,0 +1,29 @@
+# env overrides
+.direnv/
+.env.local/
+
+# Ansible
+.ansible/
+*.retry
+
+# Cluster credentials
+.kube/
+
+# OpenTofu / Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Credential & Secrets
+*.key
+*.pem
+*.passwd
+*~
+.DS_Store

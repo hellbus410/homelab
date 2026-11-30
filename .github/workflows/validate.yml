@@ -1,0 +1,127 @@
+---
+name: Validate
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request'
+    outputs:
+      ansible: ${{ steps.filter.outputs.ansible }}
+      clusters: ${{ steps.filter.outputs.clusters }}
+      terraform: ${{ steps.filter.outputs.terraform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Detect changed paths
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            ansible:
+              - 'ansible/**'
+              - '.ansible-lint'
+              - 'flake.nix'
+              - 'flake.lock'
+            clusters:
+              - 'clusters/**'
+            terraform:
+              - 'terraform/**'
+
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          determinate: false
+
+      - name: Cache Nix store
+        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+
+      - name: Run secret, SOPS, YAML, Nix, and shell checks
+        run: |
+          nix develop -c bash -euo pipefail -c '
+            gitleaks git --no-banner --redact .
+            git ls-files "*.yml" "*.yaml" | xargs -r ./scripts/check-sops.sh
+            yamllint -s -f github .
+            nixfmt --check flake.nix
+            git ls-files "*.sh" | xargs -r shellcheck
+            git ls-files "*.sh" | xargs -r shfmt -d -i 2
+          '
+
+  ansible:
+    needs: changes
+    if: |
+      always() && !cancelled() && needs.changes.result != 'failure' &&
+      (github.event_name != 'pull_request' || needs.changes.outputs.ansible == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SOPS_ANSIBLE_AWX_DISABLE_VARS_PLUGIN_TEMPORARILY: "true"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          determinate: false
+
+      - name: Cache Nix store
+        uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+
+      - name: Run ansible-lint and playbook syntax checks
+        run: |
+          nix develop -c bash -euo pipefail -c '
+            ansible-lint --offline -s ansible/
+            shopt -s nullglob
+            for pb in ansible/*.yml ansible/playbooks/*.yml; do
+              [ "$pb" = "ansible/requirements.yml" ] && continue
+              ansible-playbook --syntax-check "$pb"
+            done
+          '
+
+  gate:
+    name: gate
+    needs:
+      - hygiene
+      - ansible
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enforce upstream job status
+        run: |
+          for result in "${{ needs.hygiene.result }}" "${{ needs.ansible.result }}"; do
+            case "$result" in
+              success|skipped) ;;
+              *)
+                echo "Required check failed or was cancelled: $result" >&2
+                exit 1
+                ;;
+            esac
+          done

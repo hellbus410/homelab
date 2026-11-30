@@ -1,0 +1,25 @@
+---
+repos:
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: Scan staged changes for secrets (gitleaks)
+        language: system
+        pass_filenames: false
+        entry: >-
+          bash -c 'if command -v gitleaks >/dev/null 2>&1; then
+          gitleaks protect --staged --no-banner --redact;
+          else
+          nix develop -c gitleaks protect --staged --no-banner --redact;
+          fi'
+
+      - id: sops-encrypted
+        name: Verify that yaml files are SOPS-encrypted
+        language: system
+        files: \.ya?ml$
+        entry: >-
+          bash -c 'if command -v yq >/dev/null 2>&1; then
+          ./scripts/check-sops.sh "$@";
+          else
+          nix develop -c ./scripts/check-sops.sh "$@";
+          fi' --

@@ -1,0 +1,4 @@
+title = "Homelab gitleaks conf"
+
+[extend]
+useDefault = true

@@ -1,0 +1,14 @@
+---
+keys:
+  - &admin age1hjqgz4h2ey6rzwfrmnxq24y00cj5s83y65hx428vu8qkvzgq059sxx05hc
+
+creation_rules:
+  - path_regex: ^clusters/.*\.sops\.ya?ml$
+    encrypted_regex: ^(data|stringData)$
+    key_groups:
+      - age:
+          - *admin
+  - path_regex: ^(ansible|terraform)/.*\.sops\.ya?ml$
+    key_groups:
+      - age:
+          - *admin
